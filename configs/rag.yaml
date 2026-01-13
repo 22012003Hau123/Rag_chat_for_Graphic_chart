@@ -6,11 +6,7 @@ document:
   chunk_size: 1000              # Characters per chunk (balance between context and specificity)
   chunk_overlap: 200            # Overlap between chunks (helps maintain context)
   supported_formats: 
-    - "pdf"
-    - "txt" 
-    - "md"
-    - "html"
-    - "docx"
+    - "pdf"                       # Only PDF supported for Graphic Chart project
 
 # Embedding Model Configuration  
 embeddings:
@@ -37,10 +33,10 @@ llm:
 # API Configuration  
 api:
   host: "0.0.0.0"             # Host to bind to
-  port: 8000                  # Port to run on
+  port: 8001                  # Port to run on (8001 to avoid conflict with other projects)
   cors_origins:               # Allowed origins for CORS
     - "http://localhost:3000"
-    - "http://localhost:8080"
+    - "http://localhost:8001"
 
 # Evaluation Settings
 # evaluation:

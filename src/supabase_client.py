@@ -76,7 +76,7 @@ class SupabaseClient:
             
             # Insert batch
             try:
-                result = self.client.table('alpagino_documents').insert(rows).execute()
+                result = self.client.table('Graphic_chart_documents').insert(rows).execute()
                 batch_count = len(result.data) if result.data else len(rows)
                 total_inserted += batch_count
                 print(f"  Inserted batch {i//batch_size + 1}: {batch_count} documents")
@@ -148,7 +148,7 @@ class SupabaseClient:
         self,
         image_bytes: bytes,
         filename: str,
-        bucket: str = 'alpagino',
+        bucket: str = 'Graphic_chart_images',
         content_type: str = None
     ) -> str:
         """
@@ -203,7 +203,7 @@ class SupabaseClient:
     def delete_image(
         self,
         filename: str,
-        bucket: str = 'alpagino'
+        bucket: str = 'Graphic_chart_images'
     ) -> bool:
         """
         Delete image from Supabase Storage.
@@ -225,7 +225,7 @@ class SupabaseClient:
     def get_document_count(self) -> int:
         """Get total number of documents in the database."""
         try:
-            result = self.client.table('alpagino_documents').select('id', count='exact').execute()
+            result = self.client.table('Graphic_chart_documents').select('id', count='exact').execute()
             return result.count if hasattr(result, 'count') else 0
         except Exception as e:
             print(f"Error getting document count: {e}")
@@ -245,7 +245,7 @@ class SupabaseClient:
         try:
             # We filter by metadata->>source
             # Note: This checks the specific path in the metadata JSONB column
-            self.client.table('alpagino_documents').delete().eq('metadata->>source', source_name).execute()
+            self.client.table('Graphic_chart_documents').delete().eq('metadata->>source', source_name).execute()
             print(f"✓ Removed existing documents for source: {source_name}")
             return True
         except Exception as e:
@@ -258,7 +258,7 @@ class SupabaseClient:
         WARNING: This is destructive!
         """
         try:
-            self.client.table('alpagino_documents').delete().neq('id', 0).execute()
+            self.client.table('Graphic_chart_documents').delete().neq('id', 0).execute()
             print("✓ Cleared all documents from database")
             return True
         except Exception as e:

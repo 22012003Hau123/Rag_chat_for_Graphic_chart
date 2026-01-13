@@ -4,7 +4,7 @@ FROM python:3.11-slim
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=7860
+    PORT=7870
 
 # Install system dependencies
 # libgl1 and libglib2.0 are often needed for OpenCV/image libraries if used
@@ -42,8 +42,8 @@ RUN useradd -m -u 1000 user && \
 USER user
 
 # Expose port (7860 is default for HF Spaces)
-EXPOSE 7860
+EXPOSE 7870
 
 # Command to run the application
 # Use 0.0.0.0 to listen on all interfaces
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7860"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7870"]

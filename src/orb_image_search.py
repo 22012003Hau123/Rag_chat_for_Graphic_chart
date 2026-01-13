@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class ORBImageSearch:
     """ORB-based image similarity search."""
     
-    def __init__(self, supabase_url: str, supabase_key: str, bucket_name: str = "alpagino"):
+    def __init__(self, supabase_url: str, supabase_key: str, bucket_name: str = "Graphic_chart_images"):
         """
         Initialize ORB search.
         
@@ -263,7 +263,7 @@ class ORBImageSearch:
                         bucket_files = files_bucket.list()
                         bucket_filenames = [f['name'] for f in bucket_files] if bucket_files else []
                         
-                        for ext in ['.pptx', '.pdf', '.docx']:
+                        for ext in ['.pdf']:
                             potential_name = f"{doc_name}{ext}"
                             if potential_name in bucket_filenames:
                                 source_url = files_bucket.get_public_url(potential_name)
@@ -310,7 +310,7 @@ def get_orb_image_search() -> Optional[ORBImageSearch]:
         
         url = os.environ.get("SUPABASE_URL")
         key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
-        bucket = os.environ.get("SUPABASE_BUCKET_NAME", "alpagino")
+        bucket = os.environ.get("SUPABASE_BUCKET_NAME", "Graphic_chart_images")
         
         if url and key:
             _orb_instance = ORBImageSearch(url, key, bucket)

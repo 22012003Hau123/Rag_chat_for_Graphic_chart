@@ -30,7 +30,7 @@ class ChatHistoryManager:
             Conversation ID or None if failed
         """
         try:
-            result = self.supabase.table("chat_conversations").insert({
+            result = self.supabase.table("chart_chat_conversations").insert({
                 "title": title
             }).execute()
             
@@ -51,7 +51,7 @@ class ChatHistoryManager:
             List of conversation dicts with id, title, created_at, updated_at
         """
         try:
-            result = self.supabase.table("chat_conversations")\
+            result = self.supabase.table("chart_chat_conversations")\
                 .select("id, title, created_at, updated_at")\
                 .order("updated_at", desc=True)\
                 .limit(limit)\
@@ -71,7 +71,7 @@ class ChatHistoryManager:
         """
         try:
             # Get conversation
-            conv_result = self.supabase.table("chat_conversations")\
+            conv_result = self.supabase.table("chart_chat_conversations")\
                 .select("*")\
                 .eq("id", conversation_id)\
                 .single()\
@@ -81,7 +81,7 @@ class ChatHistoryManager:
                 return None
             
             # Get messages
-            msg_result = self.supabase.table("chat_messages")\
+            msg_result = self.supabase.table("chart_chat_messages")\
                 .select("*")\
                 .eq("conversation_id", conversation_id)\
                 .order("created_at", desc=False)\
@@ -109,14 +109,14 @@ class ChatHistoryManager:
         """
         try:
             # Insert message
-            self.supabase.table("chat_messages").insert({
+            self.supabase.table("chart_chat_messages").insert({
                 "conversation_id": conversation_id,
                 "role": role,
                 "content": content
             }).execute()
             
             # Update conversation's updated_at
-            self.supabase.table("chat_conversations")\
+            self.supabase.table("chart_chat_conversations")\
                 .update({"updated_at": datetime.utcnow().isoformat()})\
                 .eq("id", conversation_id)\
                 .execute()
@@ -129,7 +129,7 @@ class ChatHistoryManager:
     def update_title(self, conversation_id: str, title: str) -> bool:
         """Update conversation title."""
         try:
-            self.supabase.table("chat_conversations")\
+            self.supabase.table("chart_chat_conversations")\
                 .update({"title": title})\
                 .eq("id", conversation_id)\
                 .execute()
@@ -147,7 +147,7 @@ class ChatHistoryManager:
         """
         try:
             # Messages deleted automatically via CASCADE
-            self.supabase.table("chat_conversations")\
+            self.supabase.table("chart_chat_conversations")\
                 .delete()\
                 .eq("id", conversation_id)\
                 .execute()
@@ -187,7 +187,7 @@ class ChatHistoryManager:
             cutoff_date = (datetime.utcnow() - timedelta(days=days)).isoformat()
             
             # Get old conversations
-            result = self.supabase.table("chat_conversations")\
+            result = self.supabase.table("chart_chat_conversations")\
                 .select("id")\
                 .lt("updated_at", cutoff_date)\
                 .execute()
@@ -197,7 +197,7 @@ class ChatHistoryManager:
             if old_ids:
                 # Delete old conversations (messages auto-deleted via CASCADE)
                 for conv_id in old_ids:
-                    self.supabase.table("chat_conversations")\
+                    self.supabase.table("chart_chat_conversations")\
                         .delete()\
                         .eq("id", conv_id)\
                         .execute()

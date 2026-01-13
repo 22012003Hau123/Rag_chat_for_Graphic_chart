@@ -1,11 +1,11 @@
 version: '3.8'
 
 services:
-  rag-chat:
+  chart-rag-chat:
     build: .
-    container_name: rag-chat-app
+    container_name: chart-rag-chat-app
     ports:
-      - "8000:7860"  # Map container port 7860 to host port 8000
+      - "8001:7870"  # Map container port 7870 to host port 8001
     env_file:
       - .env
     volumes:

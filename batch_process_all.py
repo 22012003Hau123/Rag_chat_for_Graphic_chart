@@ -32,7 +32,6 @@ from src.supabase_client import SupabaseClient
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
 import openai
-from src.document_extractor import DocumentExtractor
 
 
 load_dotenv()
@@ -62,13 +61,7 @@ logger = logging.getLogger(__name__)
 
 # Initialize components
 try:
-    # Initialize Document Extractor for DOCX/PPTX
-    doc_extractor = DocumentExtractor()
-    
-    # Initialize Mistral Annotator for DOCX/PPTX images
-    mistral_api_key = os.getenv("MISTRAL_API_KEY")
-    mistral_annotator = MistralImageSearch(mistral_api_key) if mistral_api_key else None
-    
+    # Initialize OpenAI and Supabase clients
     openai_client = openai.OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
     supabase = SupabaseClient()
     text_splitter = RecursiveCharacterTextSplitter(
@@ -88,7 +81,7 @@ try:
     
     # Find all supported files
     data_dir = Path("data")
-    supported_extensions = ['.pdf', '.docx', '.pptx']
+    supported_extensions = ['.pdf']
     
     files_to_process = []
     # Check if data dir exists
@@ -206,71 +199,8 @@ try:
                     bbox_annotation_format=bbox_schema,
                     document_annotation_format=doc_schema
                 )
-            elif ext == '.docx':
-                # Handle DOCX with Mistral OCR (same as PDF for proper image positioning)
-                from src.docx import load_docx
-                
-                logger.info(f"  Processing DOCX with Mistral OCR...")
-                extraction_data = load_docx(
-                    f,
-                    use_mistral=True,
-                    include_images=True,
-                    bbox_annotation_format=bbox_schema,
-                    document_annotation_format=doc_schema
-                )
-            elif ext == '.pptx':
-                # Handle PPTX with DocumentExtractor (works well for slide context)
-                logger.info(f"  Extracting content from PPTX file...")
-                extracted_result = doc_extractor.extract_from_file(str(f))
-                
-                raw_text = extracted_result.get("text", "")
-                extracted_images = extracted_result.get("images", [])
-                
-                processed_images = []
-                
-                # Annotate extracted images using Mistral
-                if extracted_images and mistral_annotator:
-                    logger.info(f"  Found {len(extracted_images)} images. Annotating with Mistral...")
-                    for i, img in enumerate(extracted_images):
-                        try:
-                            # img is dict: {'index': 0, 'name': '...', 'bytes': b'...', 'ext': '...'}
-                            logger.info(f"  Analysing image {i+1}/{len(extracted_images)}: {img['name']}")
-                            
-                            # Annotate using Mistral (passing bytes directly)
-                            summary = mistral_annotator.annotate_image(image_bytes=img['bytes'])
-                            
-                            # Construct annotation object matching PDF schema
-                            annotation = {
-                                "image_type": "extracted_image",
-                                "short_description": f"Image extracted from {f.name}",
-                                "summary": summary if summary else "No description available"
-                            }
-                            
-                            # Convert bytes to base64 for compatibility with upload loop
-                            img_b64 = base64.b64encode(img['bytes']).decode('utf-8')
-                            
-                            # Construct image object
-                            processed_images.append({
-                                "id": img['name'],
-                                "base64": img_b64,
-                                "annotation": annotation,
-                                "index": i,
-                                "page_index": img.get('page', 0)
-                            })
-                            
-                        except Exception as ann_err:
-                            logger.error(f"  Failed to annotate image {img.get('name')}: {ann_err}")
-                
-                extraction_data = {
-                    'text': raw_text,
-                    'images': processed_images,
-                    'annotations': {
-                        'document_type': 'presentation',
-                        'main_topic': f.stem
-                    }
-                }
             else:
-                logger.warning(f"Skipping {f.name} (Unsupported format for batch processing)")
+                logger.warning(f"Skipping {f.name} (Only PDF files are supported)")
                 continue
                 
             if not extraction_data:
@@ -331,11 +261,11 @@ try:
                         img_filename = f"{base_name}_page{page_idx + 1}_img{img_idx}.png"
 
 
-                        # Upload to 'alpagino' bucket
+                        # Upload to 'Graphic_chart_images' bucket
                         img_url = supabase.upload_image(
                             img_bytes, 
                             img_filename, 
-                            bucket='alpagino'
+                            bucket='Graphic_chart_images'
                         )
                         
                         if img_url:
@@ -355,7 +285,7 @@ try:
                     except Exception as e:
                         logger.error(f"  Failed to upload image {img_data.get('id')}: {e}")
                         
-                logger.info(f"  ✓ Uploaded extracted images to 'alpagino' bucket")
+                logger.info(f"  ✓ Uploaded extracted images to 'Graphic_chart_images' bucket")
 
             # --- INJECT SUPABASE URLS INTO TEXT ---
             # Replace placeholder ![img-0.jpeg](img-0.jpeg) with [View: public_url]
