@@ -148,44 +148,67 @@ try:
         ext = f.suffix.lower()
         
         # Define annotation schemas for Mistral OCR (used by both PDF and DOCX)
+        # DESIGN-FOCUSED schemas for Graphic Chart RAG
         doc_schema = {
             "type": "object",
             "properties": {
                 "document_type": {
                     "type": "string",
-                    "description": "The type of document (e.g., invoice, receipt, contract, article, slide)"
+                    "description": "Type of design document: catalog, graphic_chart, product_sheet, packaging_spec, brand_guide, menu, poster, flyer"
+                },
+                "brand_or_client": {
+                    "type": "string",
+                    "description": "Brand name or client (e.g., Auchan, Carrefour)"
                 },
                 "main_topic": {
                     "type": "string",
-                    "description": "The main topic or subject of the document"
+                    "description": "Main subject: product category, campaign theme, or design purpose"
+                },
+                "design_elements": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Key design elements: colors used, fonts, layout style, visual themes"
                 },
                 "key_information": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "List of key information extracted from document"
+                    "description": "Important text content: product names, prices, dimensions, weights, specifications"
                 }
             },
             "required": ["document_type", "main_topic"],
             "additionalProperties": False
         }
         
+        # BBox schema for IMAGE annotations - DESIGN SPECIFICATIONS
         bbox_schema = {
             "type": "object",
             "properties": {
                 "image_type": {
                     "type": "string",
-                    "description": "The type of the image (e.g., product, chart, diagram, photo)"
+                    "description": "Type: product_photo, logo, icon, illustration, diagram, chart, table, packaging, background, banner"
                 },
-                "short_description": {
+                "product_name": {
                     "type": "string",
-                    "description": "A brief description in English describing the image"
+                    "description": "Name of product shown in image (if applicable)"
+                },
+                "visual_description": {
+                    "type": "string",
+                    "description": "Detailed visual description: colors, shapes, textures, composition, elements visible"
+                },
+                "specifications": {
+                    "type": "string",
+                    "description": "Technical specs if visible: dimensions (size), weight, quantity, pricing, codes/references"
+                },
+                "design_notes": {
+                    "type": "string",
+                    "description": "Design observations: layout position, style, color palette (hex if visible), typography used"
                 },
                 "summary": {
                     "type": "string",
-                    "description": "A detailed summary of the image content"
+                    "description": "Complete description combining all above for RAG retrieval, including searchable keywords"
                 }
             },
-            "required": ["image_type", "short_description", "summary"],
+            "required": ["image_type", "visual_description", "summary"],
             "additionalProperties": False
         }
         
@@ -271,7 +294,7 @@ try:
                         if img_url:
                             img_data['public_url'] = img_url
                             
-                            # AUTO-CACHE: Save locally and compute ORB features
+                            # AUTO-CACHE: Save locally for CLIP embeddings
                             try:
                                 from pathlib import Path
                                 cache_dir = Path("./image_cache")
@@ -286,6 +309,16 @@ try:
                         logger.error(f"  Failed to upload image {img_data.get('id')}: {e}")
                         
                 logger.info(f"  ✓ Uploaded extracted images to 'Graphic_chart_images' bucket")
+                
+                # AUTO-EMBED: Generate CLIP embeddings for new images immediately
+                try:
+                    from src.clip_image_search import get_clip_image_search
+                    clip_searcher = get_clip_image_search()
+                    if clip_searcher:
+                        new_embeds = clip_searcher.build_cache_from_local()
+                        logger.info(f"  ✓ Generated {new_embeds} new CLIP embeddings")
+                except Exception as embed_err:
+                    logger.warning(f"  → Auto-embed failed (will retry on next sync): {embed_err}")
 
             # --- INJECT SUPABASE URLS INTO TEXT ---
             # Replace placeholder ![img-0.jpeg](img-0.jpeg) with [View: public_url]
@@ -298,15 +331,27 @@ try:
                         img_id = img_data['id']
                         public_url = img_data['public_url']
                         
-                        # Build annotation text from bbox data
-                        annotation = img_data.get('annotation', {})
-                        img_type = annotation.get('image_type', 'image') if annotation else 'image'
-                        description = annotation.get('summary', '') if annotation else ''
+                        # Build annotation text from bbox data (DESIGN-FOCUSED)
+                        annotation = img_data.get('annotation', {}) or {}
+                        img_type = annotation.get('image_type', 'image')
+                        product_name = annotation.get('product_name', '')
+                        visual_desc = annotation.get('visual_description', '')
+                        specs = annotation.get('specifications', '')
+                        design_notes = annotation.get('design_notes', '')
+                        summary = annotation.get('summary', '')
                         
-                        # Create new format: [IMAGE: type]\nDescription: ...\n[View: url]
+                        # Create detailed design block for RAG
                         new_block = f"\n\n[IMAGE: {img_type}]"
-                        if description:
-                            new_block += f"\nDescription: {description}"
+                        if product_name:
+                            new_block += f"\nProduct: {product_name}"
+                        if visual_desc:
+                            new_block += f"\nVisual: {visual_desc}"
+                        if specs:
+                            new_block += f"\nSpecs: {specs}"
+                        if design_notes:
+                            new_block += f"\nDesign: {design_notes}"
+                        if summary:
+                            new_block += f"\nSummary: {summary}"
                         new_block += f"\n[View: {public_url}]\n"
                         
                         # Replace old placeholder
@@ -325,11 +370,11 @@ try:
                 # If single_storage_path is set (from arguments), use it to store proper filename
                 storage_filename = single_storage_path if single_storage_path else f.name
                 
-                logger.info(f"  Uploading source file to 'source-documents' bucket: {storage_filename}")
+                logger.info(f"  Uploading source file to 'Graphic_chart_documents' bucket: {storage_filename}")
                 src_url = supabase.upload_image(
                     f_bytes,
                     storage_filename,
-                    bucket='source-documents'
+                    bucket='Graphic_chart_documents'
                 )
                 logger.info(f"  ✓ Uploaded source file: {src_url}")
             except Exception as e:

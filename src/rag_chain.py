@@ -517,11 +517,11 @@ class RAGChain:
                 if storage_path:
                     # Use existing storage_path from metadata
                     encoded_path = quote(storage_path, safe='/')
-                    file_url = f"{supabase_url_base}/storage/v1/object/public/source-documents/{encoded_path}"
+                    file_url = f"{supabase_url_base}/storage/v1/object/public/Graphic_chart_documents/{encoded_path}"
                 else:
                     # Construct URL from source filename
                     encoded_name = quote(source_name, safe='')
-                    file_url = f"{supabase_url_base}/storage/v1/object/public/source-documents/{encoded_name}"
+                    file_url = f"{supabase_url_base}/storage/v1/object/public/Graphic_chart_documents/{encoded_name}"
                 
                 # Create markdown link format: [name](url)
                 unique_sources.append(f"[{source_name}]({file_url})")

@@ -357,13 +357,21 @@ async function sendMessage() {
     
     // Add user message with image thumbnail if present
     if (attachedImage) {
-        // Create message with thumbnail
+        // Create message with ChatGPT-style image card
         const reader = new FileReader();
         reader.onload = function(e) {
             const messageText = question || 'Analyze this image';
+            const fileName = attachedImage.name || 'image.png';
+            
+            // ChatGPT-style: image card first, text below
             const messageWithImage = `
-                <div class="user-message-text">${messageText}</div>
-                <img src="${e.target.result}" class="user-image-thumbnail" alt="Uploaded image" />
+                <div class="user-image-message">
+                    <div class="user-image-card">
+                        <img src="${e.target.result}" alt="Uploaded image" />
+                        <div class="image-label">${fileName}</div>
+                    </div>
+                    <div class="user-text">${messageText}</div>
+                </div>
             `;
             const messageDiv = document.createElement('div');
             messageDiv.className = 'message user';

@@ -41,7 +41,7 @@ RUN useradd -m -u 1000 user && \
     chown -R user:user /app
 USER user
 
-# Expose port (7860 is default for HF Spaces)
+# Expose port
 EXPOSE 7870
 
 # Command to run the application

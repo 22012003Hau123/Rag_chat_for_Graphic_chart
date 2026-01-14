@@ -35,7 +35,7 @@ from src.rag_chain import RAGChain
 from src.configuration import resolve_config_path
 from src.session_manager import SessionManager
 from src.chat_history import get_chat_history
-from src.orb_image_search import get_orb_image_search
+from src.clip_image_search import get_clip_image_search
 
 # Global variables to hold RAG chain and session manager
 rag_chain: Optional[RAGChain] = None
@@ -60,14 +60,14 @@ async def lifespan(app: FastAPI):
         print(f"Using configuration: {config_path}")
         rag_chain = RAGChain(config_path=config_path)
         
-        # Initialize ORB Image Search and Sync Cache
-        print("\nInitializing ORB Image Search...")
-        orb_searcher = get_orb_image_search()
-        if orb_searcher:
+        # Initialize CLIP Image Search and Sync Cache
+        print("\nInitializing CLIP Image Search...")
+        clip_searcher = get_clip_image_search()
+        if clip_searcher:
             # Sync cache on startup
             print("🔄 Syncing image cache from Supabase...")
-            orb_searcher.sync_from_supabase()
-            orb_searcher.build_cache_from_local()
+            clip_searcher.sync_from_supabase()
+            clip_searcher.build_cache_from_local()
         
         # Initialize SessionManager
         print("\nInitializing Session Manager...")
@@ -92,18 +92,18 @@ async def lifespan(app: FastAPI):
                 except Exception as e:
                     print(f"⚠️ Cleanup error: {e}")
                 
-                # 2. Hourly ORB Cache Sync
+                # 2. Hourly CLIP Cache Sync
                 try:
                     # Sync every check (we sleep for 1 hour approx, can refine logic if needed)
                     # For simplicity, we sync image cache every time this loop runs
                     # Actually, let's run this loop every hour, and cleanup logic can check time or just run hourly (harmless if no old chats)
-                    orb = get_orb_image_search()
-                    if orb:
+                    clip = get_clip_image_search()
+                    if clip:
                         # Lightweight check
-                        orb.sync_from_supabase()
-                        orb.build_cache_from_local()
+                        clip.sync_from_supabase()
+                        clip.build_cache_from_local()
                 except Exception as e:
-                     print(f"⚠️ ORB Sync error: {e}")
+                     print(f"⚠️ CLIP Sync error: {e}")
 
                 # Sleep 1 hour (3600s). Chat cleanup running hourly is fine (idempotent)
                 time_module.sleep(3600)
@@ -342,21 +342,72 @@ async def ask_question(
         file_type = _detect_file_type(image.filename)
         print(f"📎 File attached: {image.filename} (type: {file_type})")
         
-        # MISTRAL IMAGE SEARCH: Detect if this is pure "find this image" query
-        pure_search_keywords = [
-            # Vietnamese
-            'tìm', 'tim', 'chỗ nào',
-            # French
-            'où', 'trouve', 'trouver', 'fichier', 'quel', 'dans',
-            # English
-            'find', 'search', 'locate', 'which', 'where'
+        # PURE IMAGE SEARCH: Detect if user wants to FIND/LOCATE an image (not analyze it)
+        # Keywords that indicate SEARCH intent (user wants to know WHERE this image is from)
+        search_intent_keywords = [
+            # Vietnamese - tìm kiếm
+            'tìm', 'tim', 'kiếm', 'kiem',  # find, search
+            'ở đâu', 'o dau', 'chỗ nào', 'cho nao',  # where
+            'nằm ở', 'nam o',  # located at
+            'thuộc', 'thuoc',  # belongs to
+            'từ đâu', 'tu dau',  # from where
+            'file nào', 'file nao',  # which file
+            'tài liệu nào', 'tai lieu nao',  # which document
+            
+            # French - recherche
+            'où', 'ou',  # where
+            'trouve', 'trouver',  # find
+            'cherche', 'chercher',  # search
+            'quel fichier', 'quel document',  # which file/document
+            'dans quel',  # in which
+            'provient', 'vient de',  # comes from
+            'localiser',  # locate
+            
+            # English - search
+            'find', 'search', 'locate',
+            'where', 'which file', 'which document',
+            'from which', 'belongs to',
+            'source', 'origin'
         ]
-        analysis_keywords = ['phân tích', 'mô tả', 'mo ta', 'analyze', 'describe', 'what', 'how', 'explain']
         
+        # Keywords that indicate ANALYSIS intent (user wants to understand the image content)
+        analysis_intent_keywords = [
+            # Vietnamese
+            'phân tích', 'phan tich',  # analyze
+            'mô tả', 'mo ta',  # describe
+            'giải thích', 'giai thich',  # explain
+            'là gì', 'la gi',  # what is
+            'nghĩa là', 'nghia la',  # means
+            'nội dung', 'noi dung',  # content
+            'cho biết', 'cho biet',  # tell me about
+            
+            # French
+            'analyser', 'analyse',
+            'décrire', 'décrire', 'description',
+            'expliquer', 'explication',
+            "c'est quoi", 'qu\'est-ce',
+            'contenu',
+            
+            # English
+            'analyze', 'analyse', 'analysis',
+            'describe', 'description',
+            'explain', 'explanation',
+            'what is', 'what does', 'what are',
+            'how does', 'how to',
+            'tell me about', 'content'
+        ]
+        
+        question_lower = question.lower()
+        
+        # Check for search intent
+        has_search_intent = any(kw in question_lower for kw in search_intent_keywords)
+        has_analysis_intent = any(kw in question_lower for kw in analysis_intent_keywords)
+        
+        # Pure image search = has search keywords AND no analysis keywords
         is_pure_image_search = (
             file_type == 'image' and
-            any(kw in question.lower() for kw in pure_search_keywords) and
-            not any(kw in question.lower() for kw in analysis_keywords)
+            has_search_intent and
+            not has_analysis_intent
         )
         
         if is_pure_image_search:
@@ -368,18 +419,18 @@ async def ask_question(
                 
                 temp_file_path = save_uploaded_image(image)
                 
-                # ORB Image Search (feature matching)
+                # CLIP Image Search (semantic similarity)
                 try:
-                    from src.orb_image_search import get_orb_image_search
-                    orb_searcher = get_orb_image_search()
+                    from src.clip_image_search import get_clip_image_search
+                    clip_searcher = get_clip_image_search()
                     
-                    if orb_searcher:
-                        # Build ORB cache if not exists
-                        if len(orb_searcher.features_cache) == 0:
-                            print("📥 Building ORB cache from local images...")
-                            orb_searcher.build_cache_from_local()
+                    if clip_searcher:
+                        # Build CLIP cache if not exists
+                        if len(clip_searcher.embeddings) == 0:
+                            print("📥 Building CLIP cache from local images...")
+                            clip_searcher.build_cache_from_local()
                         
-                        matches = orb_searcher.search(temp_file_path, top_k=1)
+                        matches = clip_searcher.search(temp_file_path, top_k=1)
                         
                         cleanup_temp_image(temp_file_path)
                         
@@ -388,6 +439,7 @@ async def ask_question(
                             doc_name = best_match['doc_name']
                             source_url = best_match.get('source_url', '')
                             source_filename = best_match.get('source_filename', '')
+                            similarity = best_match.get('score', 0)
                             
                             # Build source for list - use source_url if available
                             if source_url and source_filename:
@@ -397,24 +449,24 @@ async def ask_question(
                                 source_for_list = doc_name
                             
                             return AnswerResponse(
-                                answer=f"""✅ Image trouvée!
+                                answer=f"""✅ Image trouvée! (Similarité: {similarity:.1%})
 **Document:** {source_filename or doc_name} **Image:** [Voir l'image]({best_match['image_url']})""",
                                 sources=[source_for_list],
-                                method_used="orb_feature_matching",
+                                method_used="clip_semantic_search",
                                 session_id=session_id_str
                             )
                         else:
                             return AnswerResponse(
                                 answer="❌ Aucune image correspondante trouvée.",
                                 sources=[],
-                                method_used="orb_feature_matching",
+                                method_used="clip_semantic_search",
                                 session_id=session_id_str
                             )
                     else:
-                        print("⚠️ ORB searcher not available")
+                        print("⚠️ CLIP searcher not available")
                         cleanup_temp_image(temp_file_path)
                 except Exception as e:
-                    print(f"⚠️ ORB search error: {e}")
+                    print(f"⚠️ CLIP search error: {e}")
                     import traceback
                     traceback.print_exc()
                     cleanup_temp_image(temp_file_path)
@@ -425,41 +477,16 @@ async def ask_question(
                 if temp_file_path:
                     cleanup_temp_image(temp_file_path)
             
-            try:
-                from src.vision_analyzer import save_uploaded_image, cleanup_temp_image
-                temp_file_path = save_uploaded_image(image)
-                
-                # Get all documents for comparison
-                all_docs = rag_chain.retriever.retrieve(query="", k=100, method="similarity")
-                
-                # Direct image search
-                searcher = get_direct_image_search(similarity_threshold=0.80)
-                match = searcher.search_all_images(temp_file_path, all_docs)
-                
-                cleanup_temp_image(temp_file_path)
-                
-                if match:
-                    return AnswerResponse(
-                        answer=f"""✅ Image trouvée! (Similarité: {match['similarity']:.1%})
-
-**Fichier:** [{match['file_name']}]({match['file_url']})
-**Image:** [Voir l'image]({match['image_url']})""",
-                        sources=[f"[{match['file_name']}]({match['file_url']})"],
-                        method_used="direct_image_search",
-                        session_id=session_id_str
-                    )
-                else:
-                    return AnswerResponse(
-                        answer="❌ Aucune image correspondante trouvée dans la base de données.",
-                        sources=[],
-                        method_used="direct_image_search",
-                        session_id=session_id_str
-                    )
-            except Exception as e:
-                print(f"⚠️ Direct search error: {e}")
-                if temp_file_path:
-                    cleanup_temp_image(temp_file_path)
-                # Fall through to normal flow
+            # Note: Fallback to vision analysis if CLIP search fails
+            # (removed broken direct_image_search code)
+            
+            # For pure image search, return "not found" instead of doing vision analysis
+            return AnswerResponse(
+                answer="❌ Aucune image correspondante trouvée. L'image que vous avez fournie ne correspond à aucune image dans notre base de données.",
+                sources=[],
+                method_used="clip_semantic_search",
+                session_id=session_id_str
+            )
         
         # NORMAL FLOW: Vision analysis for content questions
         try:
@@ -713,6 +740,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "app:app",
         host="0.0.0.0",
-        port=8000,
+        port=8001,
         reload=True
     )

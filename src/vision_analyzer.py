@@ -64,9 +64,23 @@ class VisionAnalyzer:
         """
         print(f"\n📸 Analyzing image: {image_path}")
         
-        # Read and encode image
-        with open(image_path, "rb") as image_file:
-            base64_image = base64.b64encode(image_file.read()).decode('utf-8')
+        # Read and encode image with validation
+        try:
+            with open(image_path, "rb") as image_file:
+                image_bytes = image_file.read()
+            
+            # Validate image is not empty
+            if not image_bytes or len(image_bytes) < 100:
+                return f"Error analyzing image: File appears to be empty or corrupted ({len(image_bytes) if image_bytes else 0} bytes)"
+            
+            base64_image = base64.b64encode(image_bytes).decode('utf-8')
+            
+            # Validate base64 is properly encoded
+            if not base64_image or len(base64_image) < 100:
+                return "Error analyzing image: Failed to encode image to base64"
+                
+        except Exception as e:
+            return f"Error analyzing image: Could not read file - {str(e)}"
         
         # Determine image type for file extension
         file_ext = os.path.splitext(image_path)[1].lower()
@@ -77,7 +91,7 @@ class VisionAnalyzer:
             '.gif': 'image/gif',
             '.webp': 'image/webp'
         }
-        media_type = media_type_map.get(file_ext, 'image/jpeg')
+        media_type = media_type_map.get(file_ext, 'image/png')  # Default to PNG for safety
         
         # Create optimized prompt for technical images
         system_prompt = self._create_technical_prompt(user_question)

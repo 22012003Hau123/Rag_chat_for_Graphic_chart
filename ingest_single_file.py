@@ -53,8 +53,8 @@ def ingest_single_file(filepath: str, file_url: str = None, progress_callback=No
             if '/storage/v1/object/public/' in file_url:
                 extracted = file_url.split('/storage/v1/object/public/')[-1]
                 # Remove bucket name if present (assuming 'source-documents')
-                if extracted.startswith('source-documents/'):
-                    extracted = extracted.replace('source-documents/', '', 1)
+                if extracted.startswith('Graphic_chart_documents/'):
+                    extracted = extracted.replace('Graphic_chart_documents/', '', 1)
                 final_storage_path = extracted
             else:
                 # Fallback: use filename

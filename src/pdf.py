@@ -12,9 +12,64 @@ except ImportError:
     requests = None
 
 try:
-    from pypdf import PdfReader
+    from pypdf import PdfReader, PdfWriter
 except ImportError:
     PdfReader = None
+    PdfWriter = None
+
+# Maximum pages per Mistral OCR request (API limit is 8)
+MISTRAL_MAX_PAGES = 8
+
+
+def _split_pdf_to_chunks(file_path: Path, max_pages: int = MISTRAL_MAX_PAGES) -> List[bytes]:
+    """
+    Split a PDF into chunks of max_pages each.
+    
+    Args:
+        file_path: Path to the PDF file
+        max_pages: Maximum pages per chunk (default: 8 for Mistral)
+    
+    Returns:
+        List of PDF bytes for each chunk
+    """
+    if not PdfReader or not PdfWriter:
+        print("[PDF] pypdf not available for splitting")
+        return []
+    
+    try:
+        reader = PdfReader(str(file_path))
+        total_pages = len(reader.pages)
+        
+        if total_pages <= max_pages:
+            # No need to split, return original
+            with open(file_path, 'rb') as f:
+                return [f.read()]
+        
+        print(f"[PDF] Splitting {total_pages} pages into chunks of {max_pages}...")
+        chunks = []
+        
+        for start_page in range(0, total_pages, max_pages):
+            end_page = min(start_page + max_pages, total_pages)
+            
+            writer = PdfWriter()
+            for page_num in range(start_page, end_page):
+                writer.add_page(reader.pages[page_num])
+            
+            # Write to bytes
+            import io
+            output = io.BytesIO()
+            writer.write(output)
+            chunk_bytes = output.getvalue()
+            chunks.append(chunk_bytes)
+            
+            print(f"[PDF]   Chunk {len(chunks)}: pages {start_page + 1}-{end_page}")
+        
+        print(f"[PDF] ✓ Created {len(chunks)} chunks")
+        return chunks
+        
+    except Exception as e:
+        print(f"[PDF] Error splitting PDF: {e}")
+        return []
 
 
 def _pdf_to_base64(file_path: Path) -> Optional[str]:
@@ -210,126 +265,132 @@ def load_pdf(
     mistral_api_key = os.getenv("MISTRAL_API_KEY")
     if use_mistral and mistral_api_key and requests:
         try:
-            # Theo document: có thể dùng public URL, base64 encoded PDF, hoặc uploaded PDF
-            # Ưu tiên: public URL > base64 > fallback pypdf
-            document_payload = None
+            # Check if PDF needs to be split (>8 pages)
+            pdf_chunks = _split_pdf_to_chunks(file_path)
             
+            if not pdf_chunks:
+                print(f"[PDF] Cannot split PDF, falling back to pypdf")
+                raise ValueError("Cannot split PDF for chunked processing")
+            
+            # If using public URL, can't chunk - just try once
             if mistral_public_url:
-                # Option 1: Public URL (theo document line 37, 40-46)
-                document_payload = {
-                    "type": "document_url",
-                    "document_url": mistral_public_url,
-                }
-                print(f"[PDF] Using Mistral OCR with public URL: {mistral_public_url[:80]}...")
-            else:
-                # Option 2: Base64 encoded PDF (theo document line 37, 43)
-                pdf_base64 = _pdf_to_base64(file_path)
-                if pdf_base64:
-                    # Theo document, base64 PDF có thể dùng data URI trong document_url
-                    # Thử format data URI (theo pattern của image base64 trong document)
-                    document_payload = {
-                        "type": "document_url",
-                        "document_url": f"data:application/pdf;base64,{pdf_base64}",
-                    }
-                    print(f"[PDF] Using Mistral OCR with base64 encoded PDF (data URI format)")
-                else:
-                    print(f"[PDF] Cannot encode {file_path.name} to base64")
-                    raise ValueError("Cannot create base64 from PDF")
+                pdf_chunks = [None]  # Signal to use URL instead
             
-            # Gọi Mistral OCR API qua HTTP (theo document line 89-100)
+            # Process each chunk
+            all_results = []
             api_url = "https://api.mistral.ai/v1/ocr"
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {mistral_api_key}",
             }
             
-            ocr_payload = {
-                "model": "mistral-ocr-latest",
-                "document": document_payload,
-                "table_format": table_format,
-                "include_image_base64": include_images,
-            }
-            
-            if extract_header:
-                ocr_payload["extract_header"] = True
-            if extract_footer:
-                ocr_payload["extract_footer"] = True
-            
-            # Convert annotation formats to proper JSON schema format
-            # Theo doc (line 463-481): phải wrap trong {"type": "json_schema", "json_schema": {...}}
-            if bbox_annotation_format:
-                if isinstance(bbox_annotation_format, dict):
-                    # Nếu đã là dict, wrap trong json_schema format
-                    ocr_payload["bbox_annotation_format"] = {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "schema": bbox_annotation_format,
-                            "name": "bbox_annotation",
-                            "strict": True
-                        }
+            for chunk_idx, chunk_bytes in enumerate(pdf_chunks):
+                print(f"[PDF] Processing chunk {chunk_idx + 1}/{len(pdf_chunks)}...")
+                
+                # Build document payload
+                if mistral_public_url:
+                    document_payload = {
+                        "type": "document_url",
+                        "document_url": mistral_public_url,
                     }
                 else:
-                    # Nếu là Pydantic model hoặc dạng khác, pass trực tiếp
-                    # (SDK sẽ tự convert)
-                    ocr_payload["bbox_annotation_format"] = bbox_annotation_format
-            
-            if document_annotation_format:
-                if isinstance(document_annotation_format, dict):
-                    # Nếu đã là dict, wrap trong json_schema format
-                    ocr_payload["document_annotation_format"] = {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "schema": document_annotation_format,
-                            "name": "document_annotation",
-                            "strict": True
-                        }
+                    # Base64 encode the chunk
+                    chunk_base64 = base64.b64encode(chunk_bytes).decode("utf-8")
+                    document_payload = {
+                        "type": "document_url",
+                        "document_url": f"data:application/pdf;base64,{chunk_base64}",
                     }
-                else:
-                    # Nếu là Pydantic model hoặc dạng khác, pass trực tiếp
-                    ocr_payload["document_annotation_format"] = document_annotation_format
+                
+                ocr_payload = {
+                    "model": "mistral-ocr-latest",
+                    "document": document_payload,
+                    "table_format": table_format,
+                    "include_image_base64": include_images,
+                }
+                
+                if extract_header:
+                    ocr_payload["extract_header"] = True
+                if extract_footer:
+                    ocr_payload["extract_footer"] = True
+                
+                # Add annotation formats
+                if bbox_annotation_format:
+                    if isinstance(bbox_annotation_format, dict):
+                        ocr_payload["bbox_annotation_format"] = {
+                            "type": "json_schema",
+                            "json_schema": {
+                                "schema": bbox_annotation_format,
+                                "name": "bbox_annotation",
+                                "strict": True
+                            }
+                        }
+                    else:
+                        ocr_payload["bbox_annotation_format"] = bbox_annotation_format
+                
+                if document_annotation_format:
+                    if isinstance(document_annotation_format, dict):
+                        ocr_payload["document_annotation_format"] = {
+                            "type": "json_schema",
+                            "json_schema": {
+                                "schema": document_annotation_format,
+                                "name": "document_annotation",
+                                "strict": True
+                            }
+                        }
+                    else:
+                        ocr_payload["document_annotation_format"] = document_annotation_format
+                
+                # Call Mistral OCR API
+                response = requests.post(api_url, json=ocr_payload, headers=headers, timeout=180)
+                
+                if response.status_code != 200:
+                    error_detail = response.text[:500]
+                    print(f"[PDF] Chunk {chunk_idx + 1} error: {error_detail}")
+                    continue  # Skip this chunk, try next
+                
+                ocr_response = response.json()
+                
+                # Adjust page indices for chunks after the first
+                page_offset = chunk_idx * MISTRAL_MAX_PAGES
+                if page_offset > 0 and "pages" in ocr_response:
+                    for page in ocr_response["pages"]:
+                        if "index" in page:
+                            page["index"] += page_offset
+                
+                # Extract content
+                content = _extract_mistral_content(
+                    ocr_response,
+                    image_server_base_url=image_server_base_url,
+                    project_path=project_path,
+                    pdf_filename=file_path.stem,
+                )
+                
+                if content["text"]:
+                    all_results.append(content)
+                    print(f"[PDF]   ✓ Chunk {chunk_idx + 1}: {len(content['text'])} chars, {len(content.get('images', []))} images")
             
-            print(f"[PDF] Processing {file_path.name} with Mistral OCR (HTTP API)...")
-            if mistral_public_url:
-                print(f"[PDF] Using document URL: {mistral_public_url[:80]}...")
+            # Merge all results
+            if all_results:
+                merged_text = "\n\n".join([r["text"] for r in all_results])
+                merged_images = []
+                for r in all_results:
+                    merged_images.extend(r.get("images", []))
+                
+                # Use first annotation (document-level)
+                merged_annotations = all_results[0].get("annotations")
+                
+                final_result = {
+                    "text": merged_text,
+                    "images": merged_images,
+                    "annotations": merged_annotations,
+                }
+                
+                print(f"[PDF] ✓ Total: {len(merged_text)} chars, {len(merged_images)} images from {len(pdf_chunks)} chunks")
+                return final_result
             else:
-                print(f"[PDF] Using base64 encoded PDF ({len(pdf_base64)} chars)")
-            
-            response = requests.post(api_url, json=ocr_payload, headers=headers, timeout=120)
-            
-            # Xử lý lỗi chi tiết hơn
-            if response.status_code != 200:
-                error_detail = response.text
-                try:
-                    error_json = response.json()
-                    error_detail = str(error_json)
-                except:
-                    pass
-                error_msg = f"[PDF] Mistral API error {response.status_code}: {error_detail[:500]}"
-                print(error_msg.encode('utf-8', errors='replace').decode('utf-8', errors='replace'))
-                raise requests.exceptions.HTTPError(f"HTTP {response.status_code}: {error_detail[:500]}")
-            
-            ocr_response = response.json()
-            
-            # Extract content with image server URL params
-            content = _extract_mistral_content(
-                ocr_response,
-                image_server_base_url=image_server_base_url,
-                project_path=project_path,
-                pdf_filename=file_path.stem,  # Tên file không có .pdf
-            )
-            
-            if content["text"]:
-                print(f"[PDF] ✓ Extracted {len(content['text'])} chars from {file_path.name}")
-                if content["images"]:
-                    print(f"[PDF] ✓ Found {len(content['images'])} images")
-                if content["annotations"]:
-                    print(f"[PDF] ✓ Found annotations")
-                return content  # Return full dict với text, images, annotations
-            else:
-                print(f"[PDF] No text extracted from {file_path.name}, fallback to pypdf")
+                print(f"[PDF] No content extracted from any chunk, fallback to pypdf")
         
         except ValueError as e:
-            # ValueError là do không có public URL, fallback ngay
             pass
         except Exception as e:
             print(f"[PDF] Mistral OCR error for {file_path.name}: {e}, fallback to pypdf")
